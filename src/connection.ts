@@ -1,6 +1,5 @@
 /**
- * TCP/TLS client for the Crestron processor, ported from the proven Python
- * client (PythonMCPClient/crestron_mcp_server.py). Speaks the text protocol in
+ * TCP/TLS client for the Crestron processor. Speaks the text protocol in
  * PROTOCOL.md: newline-framed request/response, with mode-1 (password) and
  * mode-2 (HMAC-SHA256 challenge-response over TLS) authentication.
  *
@@ -480,6 +479,23 @@ export class CrestronConnection {
     return { error: "Invalid response" };
   }
 
+  /** The activity log: what was asked of RoomTalk and what changed, newest last. An older
+   *  processor without LOG gets a plain "update the modules". */
+  async getActivity(filter: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const response = await this.sendCommand("LOG:" + JSON.stringify(filter));
+    if (response.startsWith("DATA:")) return JSON.parse(response.slice(5)) as Record<string, unknown>;
+    if (response.startsWith("ERROR:1000")) {
+      return {
+        error:
+          "This processor's modules are too old for the activity log (it needs modules 1.24.0 " +
+          "or later). Update the modules (load the latest MCPForCrestron.clz, recompile and " +
+          "upload the program), then try again.",
+      };
+    }
+    if (response.startsWith("ERROR")) return { error: this.formatError(response) };
+    return { error: "Invalid response" };
+  }
+
   /**
    * Activate (license) this processor with a key the user obtained for it. The processor
    * verifies the key against its own MAC and, on success, stores it - so the box stays
@@ -788,7 +804,7 @@ export class CrestronConnection {
     return this.presetRoomsCap;
   }
 
-  /** room: the room it belongs to, "" for house-wide, undefined to let the processor decide. */
+  /** room: the room it belongs to, "" for all rooms, undefined to let the processor decide. */
   async savePreset(preset: Record<string, unknown>, room?: string): Promise<Record<string, unknown>> {
     const p = { ...preset };
     if (room !== undefined) {
@@ -802,7 +818,7 @@ export class CrestronConnection {
     return this.presetResult(await this.sendCommand(room ? `PRESET_LIST:${room}` : "PRESET_LIST"));
   }
 
-  /** room (modules 1.16.0+): that room's preset, "" the whole-house one; undefined = no scope. */
+  /** room (modules 1.16.0+): that room's preset, "" the all-rooms one; undefined = no scope. */
   async removePreset(preset: string, room?: string): Promise<Record<string, unknown>> {
     if (preset.includes(":")) return { success: false, error: "Preset names can't contain ':'." };
     const inRoom = room !== undefined && (await this.presetRooms()) ? `:${room}` : "";

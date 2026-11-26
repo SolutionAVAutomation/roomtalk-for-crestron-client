@@ -54,7 +54,7 @@ args (`<host> [port]`).
 ## Tools
 
 `discover_crestron_system`, `list_crestron_rooms`, `list_crestron_devices`,
-`query_crestron_device`, `get_crestron_time`, `get_crestron_processor_info`,
+`query_crestron_device`, `get_crestron_time`, `get_crestron_processor_info`, `get_crestron_activity`,
 `control_crestron_device`,
 `set_crestron_devices`, `pulse_crestron_device`, `ramp_crestron_device`,
 `cancel_crestron_device`, `get_room_status`, `set_crestron_room`, `schedule_crestron_event`,

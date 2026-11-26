@@ -690,6 +690,36 @@ work; saving and recalling need a licence. The integrator can turn off owner cha
 `ERROR:1003:the integrator has turned off schedule and preset changes on this processor`, while
 listing and recalling still work and existing schedules keep running.
 
+### 14. LOG (activity log)
+
+**Request:** `LOG:<json>`, every field optional:
+
+```json
+{"room":"Boardroom","device":"lights","source":"Ask","since_minutes":1440,"kind":"both","limit":50}
+```
+
+`kind` is `actions`, `changes` or `both`; `limit` is at most 200. `device` matches part of a device id
+or name, `source` part of the source.
+
+**Response:**
+
+```
+DATA:{"count":2,"matched":2,"since":"2026-11-25 19:00:00","recording":true,"entries":[
+ {"t":"2026-11-26 19:42:10","do":"set","dev":"Boardroom_a3","name":"Lights Front","value":"32768","ok":true,"src":"Ask","type":"action"},
+ {"t":"2026-11-26 19:42:11","dev":"Boardroom_a3","name":"Lights Front","from":"0","to":"32768","ms":1950,"by":"person","src":"Ask","type":"change"}],
+ "note":"..."}
+```
+
+Entries are the newest matching ones, oldest first. An **action** is a request made through RoomTalk:
+`do` (set, set later, fade, press, cancel, scene, recall/save/remove preset, add/remove/pause/resume
+schedule), the device or `what`, `ok`, and `src` (an MCP app, Ask, Ask (web), a schedule, a panel
+preset list or a preset button). A **change** is a feedback change, whatever caused it: `from`, `to`
+(digitals are on/off), `ms` for a level move, and `by`: `person` or `auto` (a schedule) when it followed
+a RoomTalk request to that device, with its `src`, or `system` when RoomTalk didn't ask for it (a panel,
+keypad, sensor or the program). Requests are recorded whatever the licence state; reading needs a
+licence like other commands. DISCOVER lists the capability `log`; an older processor answers
+`ERROR:1000`.
+
 ---
 
 ## Error Responses

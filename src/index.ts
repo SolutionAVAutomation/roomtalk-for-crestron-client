@@ -10,6 +10,7 @@
  * diagnostics go to stderr.
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { CrestronConnection } from "./connection.js";
@@ -45,14 +46,55 @@ Configuration authority: device names, labels and categories are set by the inte
 
 Schedules: the processor can run actions on a schedule (once, daily, on chosen weekdays, or at sunrise or sunset with an offset), and they run on the processor whether or not any chat is open. Build a schedule from the room's devices as you would a scene. After creating one, tell the user in plain words what it will do and when it next runs, from its next_run. To change a schedule, add it again with the same id.
 
-Presets: a room may have presets the integrator built into the program, usually buttons named for a scene (such as "TV Time"); when one fits the request, press it rather than rebuilding it from individual devices. Owners can also save their own presets on the processor (for example "make a Reading preset with the lamp at 60% and the downlights at 75%"): build it from the room's devices as you would a scene, save it, and recall it by name when asked. Each saved preset belongs to one room, so every room can have its own "Evening": the room its devices are in unless the user names another, or the whole house when they ask for that or it spans rooms. A preset name has three scopes: one room's preset, the whole-house preset (room "house"), or every room (room "all", every room's preset of that name plus the whole-house one). Take the scope from the user's words: "turn the house off for the night" or "everything off" means every room, and "lounge evening", or a name while a current room is set, means that room. Nothing falls back to another scope; when the scope is unclear, or the room doesn't have that preset but somewhere else does, the processor says where it exists, and you ask a short question ("just the lounge, or the whole house?") before acting. If a save or recall reports clashes, tell the user which devices the same-named presets set differently and offer to make them agree. Whenever you save or re-save a preset, give each device the fade time from its name or description, as you would when setting it. When asked what presets a room has, give the integrator's preset buttons and the owner's saved presets as two groups; a saved preset reports whether it is active now. A scene you set up without saving is not kept after this chat, so never promise to remember it; offer to save it as a preset instead. A schedule can recall a saved preset. Some presets are on buttons the integrator programmed: the preset list marks them on_button, and a button finds its preset by name, so before deleting or renaming one of those, check with the user, because the button stops working. A button whose preset does not exist yet is listed under unassigned_buttons with its room; offer to create it in that room, using exactly that name.
+Presets: a room may have presets the integrator built into the program, usually buttons named for a scene (such as "TV Time"); when one fits the request, press it rather than rebuilding it from individual devices. Owners can also save their own presets on the processor (for example "make a Reading preset with the lamp at 60% and the downlights at 75%"): build it from the room's devices as you would a scene, save it, and recall it by name when asked. Each saved preset belongs to one room, so every room can have its own "Evening": the room its devices are in unless the user names another, or all rooms when they ask for that or it spans rooms. A preset name has three scopes: one room's preset, the all-rooms preset (room "site"), or every room (room "all", every room's preset of that name plus the all-rooms one). Say "all rooms" rather than "whole house", and on a site with a single room just name the preset. Take the scope from the user's words: "turn the house off for the night" or "everything off" means every room, and "lounge evening", or a name while a current room is set, means that room. Nothing falls back to another scope; when the scope is unclear, or the room doesn't have that preset but somewhere else does, the processor says where it exists, and you ask a short question ("just the lounge, or all rooms?") before acting. If a save or recall reports clashes, tell the user which devices the same-named presets set differently and offer to make them agree. Whenever you save or re-save a preset, give each device the fade time from its name or description, as you would when setting it. When asked what presets a room has, give the integrator's preset buttons and the owner's saved presets as two groups; a saved preset reports whether it is active now. A scene you set up without saving is not kept after this chat, so never promise to remember it; offer to save it as a preset instead. A schedule can recall a saved preset. Some presets are on buttons the integrator programmed: the preset list marks them on_button, and a button finds its preset by name, so before deleting or renaming one of those, check with the user, because the button stops working. A button whose preset does not exist yet is listed under unassigned_buttons with its room; offer to create it in that room, using exactly that name.
 
 Honesty: if the processor reports it is unlicensed or on a trial, mention it once, do not nag.`;
 
 const server = new McpServer(
-  { name: "crestron-control", version: "1.21.0" },
+  { name: "crestron-control", version: "1.22.0" },
   { instructions: OPERATING_BRIEF },
 );
+
+// Title and hints for each tool. MCP apps use readOnlyHint to treat lookups more lightly than
+// actions, and destructiveHint to flag the ones that delete or overwrite something.
+const READ = { readOnlyHint: true, openWorldHint: false };
+const ACT = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const DELETE = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
+const TOOL_HINTS: Record<string, { title: string; annotations: ToolAnnotations }> = {
+  discover_crestron_system: { title: "Discover the Crestron system", annotations: READ },
+  list_crestron_rooms: { title: "List rooms", annotations: READ },
+  list_crestron_devices: { title: "List devices", annotations: READ },
+  set_crestron_room: { title: "Set the current room", annotations: READ },
+  query_crestron_device: { title: "Read a device", annotations: READ },
+  get_crestron_time: { title: "Get the processor time", annotations: READ },
+  get_crestron_processor_info: { title: "Get processor info", annotations: READ },
+  get_crestron_activity: { title: "Read the activity log", annotations: READ },
+  control_crestron_device: { title: "Control a device", annotations: ACT },
+  set_crestron_devices: { title: "Set several devices (scene)", annotations: ACT },
+  pulse_crestron_device: { title: "Press a button", annotations: ACT },
+  cancel_crestron_device: { title: "Cancel a pending action", annotations: ACT },
+  ramp_crestron_device: { title: "Fade a level", annotations: ACT },
+  get_room_status: { title: "Get room status", annotations: READ },
+  schedule_crestron_event: { title: "Add a schedule", annotations: ACT },
+  list_crestron_schedules: { title: "List schedules", annotations: READ },
+  remove_crestron_schedule: { title: "Remove a schedule", annotations: DELETE },
+  enable_crestron_schedule: { title: "Pause or resume a schedule", annotations: ACT },
+  save_crestron_preset: { title: "Save a preset", annotations: { ...ACT, destructiveHint: true } },
+  list_crestron_presets: { title: "List presets", annotations: READ },
+  recall_crestron_preset: { title: "Recall a preset", annotations: ACT },
+  remove_crestron_preset: { title: "Remove a preset", annotations: DELETE },
+  activate_crestron_license: { title: "Activate a licence", annotations: ACT },
+  get_crestron_license_status: { title: "Get licence status", annotations: READ },
+  start_crestron_trial: { title: "Start a free trial", annotations: { ...ACT, openWorldHint: true } },
+};
+const registerTool = server.registerTool.bind(server);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+server.registerTool = ((name: string, config: Record<string, unknown>, cb: unknown) => {
+  const hints = TOOL_HINTS[name];
+  if (!hints) throw new Error(`no title or hints for tool ${name}`);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (registerTool as any)(name, { title: hints.title, annotations: hints.annotations, ...config }, cb);
+}) as typeof server.registerTool;
 
 const ok = (obj: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(obj, null, 2) }],
@@ -228,6 +270,44 @@ server.registerTool(
   async () => {
     try {
       return ok(await crestron.getProcessorInfo());
+    } catch (e) {
+      return fail(e);
+    }
+  },
+);
+
+server.registerTool(
+  "get_crestron_activity",
+  {
+    description:
+      "Read the processor's activity log, newest last. It has two kinds of entry: actions " +
+      "(what someone asked RoomTalk to do: the source such as Ask, an MCP app, a schedule or a " +
+      "preset button, and the result) and changes (what actually moved: a device going from one " +
+      "value to another, and for a level how long it took). A change by \"person\" or \"auto\" " +
+      "followed a RoomTalk request; by \"system\" means RoomTalk didn't ask for it (a panel, " +
+      "keypad, sensor or the program itself), so say that rather than guessing who. Use it for " +
+      'questions like "when did the lights go off last night?" or "who turned the projector on?". ' +
+      "With no room given, a current room (set_crestron_room) filters it.",
+    inputSchema: {
+      room: z.string().optional().describe('Room name; "all" for every room'),
+      device: z.string().optional().describe("Part of a device name or id"),
+      source: z.string().optional().describe('Who caused it, e.g. "Ask", "Schedule", "system"'),
+      since_minutes: z.number().int().positive().optional().describe("How far back (default 1440, a day)"),
+      kind: z.enum(["actions", "changes", "both"]).optional().describe("Default both"),
+      limit: z.number().int().positive().max(200).optional().describe("Most entries to return (default 50)"),
+    },
+  },
+  async ({ room, device, source, since_minutes, kind, limit }) => {
+    try {
+      const filter: Record<string, unknown> = {};
+      const r = room ?? currentRoom;
+      if (r && r.toLowerCase() !== "all") filter.room = r;
+      if (device) filter.device = device;
+      if (source) filter.source = source;
+      if (since_minutes) filter.since_minutes = since_minutes;
+      if (kind) filter.kind = kind;
+      if (limit) filter.limit = limit;
+      return ok(await crestron.getActivity(filter));
     } catch (e) {
       return fail(e);
     }
@@ -474,7 +554,7 @@ server.registerTool(
             preset_room: z
               .string()
               .optional()
-              .describe('Which room\'s preset, when preset is a name; omit for the current room; "house" for the whole-house preset; "all" runs it in every room, including rooms that get one later.'),
+              .describe('Which room\'s preset, when preset is a name; omit for the current room; "site" for the all-rooms preset; "all" runs it in every room, including rooms that get one later.'),
             value: z.string().optional().describe('Analog "0"-"65535" or serial text.'),
             duration_ms: z.number().int().optional().describe("Fade time (analog), or the fade for a recalled preset."),
             pulse_ms: z.number().int().optional().describe("Press a digital button for this long (e.g. 300)."),
@@ -486,11 +566,11 @@ server.registerTool(
   },
   async ({ name, when, actions, id }) => {
     try {
-      // A preset named without a room means the current room's (or the house-wide one).
+      // A preset named without a room means the current room's (or the all-rooms one).
       const acts = actions.map((a) => {
         if (!a.preset) return a;
         if (a.preset_room && /^(all|all rooms|every room|everywhere|\*)$/i.test(a.preset_room.trim())) return { ...a, preset_room: "*" };
-        if (a.preset_room && /^(house|whole house|house-wide|house wide|global)$/i.test(a.preset_room.trim())) return { ...a, preset_room: "" };
+        if (a.preset_room && /^(site|house|whole house|house-wide|house wide|building|whole building|global)$/i.test(a.preset_room.trim())) return { ...a, preset_room: "" };
         return !a.preset_room && currentRoom ? { ...a, preset_room: currentRoom } : a;
       });
       const schedule: Record<string, unknown> = { name, when, actions: acts };
@@ -555,11 +635,11 @@ server.registerTool(
   },
 );
 
-/** A room argument for the preset tools: "" for house-wide, "*" for every room (when
+/** A room argument for the preset tools: "" for all rooms, "*" for every room (when
  *  allowed), else the room, else (when useCurrent) the current room. */
 function presetRoom(room?: string, useCurrent = true, everyRoom = false): string | undefined {
   const r = room?.trim();
-  if (r && /^(house|whole house|house-wide|house wide|global)$/i.test(r)) return "";
+  if (r && /^(site|house|whole house|house-wide|house wide|building|whole building|global)$/i.test(r)) return "";
   if (r && /^(all|all rooms|every room|everywhere|\*)$/i.test(r)) return everyRoom ? "*" : undefined;
   return r || (useCurrent ? currentRoom : "") || undefined;
 }
@@ -581,8 +661,8 @@ server.registerTool(
       "0-65535, serial text, or a digital press with pulse_ms), giving each device the fade time its " +
       "name or description asks for (duration_ms), also when re-saving. Saving under an existing name or " +
       "id in the same room replaces that preset. A preset belongs to one room, so each room can " +
-      "have its own preset of the same name: by default the room its devices are in, or house-wide " +
-      'when they span rooms; pass room to choose, or "house" for a whole-house preset. Use this only when the user ' +
+      "have its own preset of the same name: by default the room its devices are in, or all rooms " +
+      'when they span rooms; pass room to choose, or "site" for an all-rooms preset. Use this only when the user ' +
       "asks to save or create a preset; to just set the room, use set_crestron_devices.",
     inputSchema: {
       name: z.string().describe('The preset name in the user\'s words, e.g. "Reading" (no ":").'),
@@ -590,7 +670,7 @@ server.registerTool(
       room: z
         .string()
         .optional()
-        .describe('The room it belongs to; omit for its devices\' room; "house" for whole-house.'),
+        .describe('The room it belongs to; omit for its devices\' room; "site" for all rooms.'),
       id: z.string().optional().describe("Existing preset id to replace; omit to create, or replace by name."),
     },
   },
@@ -611,9 +691,9 @@ server.registerTool(
     description:
       "List the owner presets saved on the processor, for one room or all, each with its devices " +
       "and levels and whether it is active now (active is null when it can't be told, for example " +
-      "a preset of button presses), its room (or house_wide), and on_button for presets a programmed " +
+      "a preset of button presses), its room (or all_rooms), and on_button for presets a programmed " +
       "button recalls by name; unassigned_buttons lists buttons (name and room) with no preset yet. " +
-      "A room's list includes the house-wide presets. These are the owner's presets; presets the " +
+      "A room's list includes the all-rooms presets. These are the owner's presets; presets the " +
       "integrator built into the program appear as devices (buttons) in the room instead. With no " +
       'room given, a current room filters the list; pass room "all" for every room.',
     inputSchema: {
@@ -638,7 +718,7 @@ server.registerTool(
     description:
       "Recall an owner preset saved on the processor, by name or id: sets every device in it in " +
       "one go. By name it uses one scope and never falls back: that room's preset (the current room " +
-      'unless you pass room), room "house" for the whole-house preset, or room "all" for every preset ' +
+      'unless you pass room), room "site" for the all-rooms preset, or room "all" for every preset ' +
       "of that name (clashes lists devices they set differently). If it isn't in that scope the error " +
       "says where it is; ask the user which they mean. fade_ms fades the analog levels that don't have a fade of their own. For a preset " +
       "the integrator built into the program (a button), press the button with " +
@@ -649,7 +729,7 @@ server.registerTool(
       room: z
         .string()
         .optional()
-        .describe('Which room\'s preset; omit for the current room, "house" for the whole-house one, "all" to run it in every room.'),
+        .describe('Which room\'s preset; omit for the current room, "site" for the all-rooms one, "all" to run it in every room.'),
     },
   },
   async ({ preset, fade_ms, room }) => {
@@ -671,7 +751,7 @@ server.registerTool(
       "they will report the preset missing when they next run.",
     inputSchema: {
       preset: z.string().describe("Preset name or id."),
-      room: z.string().optional().describe('Which room\'s preset; omit for the current room, "house" for the whole-house one.'),
+      room: z.string().optional().describe('Which room\'s preset; omit for the current room, "site" for the all-rooms one.'),
     },
   },
   async ({ preset, room }) => {
