@@ -191,6 +191,8 @@ the exact ids you find.
   control/scene pulses the button instead of holding it. Digital outputs are never held on.
 - **analog**: `"0"` to `"65535"`. Treat as 0-100%: 0% = `"0"`, 50% = `"32768"`,
   100% = `"65535"`. Convert a percentage the user asks for to this range.
+  Reads also give the level as a percentage (`percent` on a device read, `current_percent`
+  in device lists, `target_percent` while fading), so report those to people.
 - **serial**: arbitrary text (e.g. `"HDMI 1"`, `"play"`).
 
 Values are always passed as strings.

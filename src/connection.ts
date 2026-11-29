@@ -123,6 +123,25 @@ function summarizeRecheck(first: Record<string, unknown>, second: Record<string,
 
 /** One-line, LLM-facing summary of a STATE read taken just after an action: in-flight (fading /
  *  pulsing / scheduled) or settled (current value, flagged when it differs from what was set). */
+/** 0-65535 as a whole percentage, or undefined if it isn't a plain number. */
+function pct(v: unknown): number | undefined {
+  const n = typeof v === "number" ? v : typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 && n <= 65535 ? Math.round((n / 65535) * 100) : undefined;
+}
+
+/** Analog reads carry the level as a percentage too (65535 = 100%), so even small models
+ *  report "60%" instead of a raw 39321. Devices declared as signed or dB still say so in
+ *  their name or description, which wins. */
+function addPercent<T extends Record<string, unknown>>(d: T, valueKey: string, type?: unknown): T {
+  if (String(type ?? d.type ?? "").toLowerCase() !== "analog") return d;
+  const p = pct(d[valueKey]);
+  const out: Record<string, unknown> = { ...d };
+  if (p !== undefined) out[valueKey === "value" ? "percent" : "current_percent"] = p;
+  const t = pct(d.target);
+  if (t !== undefined) out.target_percent = t;
+  return out as T;
+}
+
 function summarizeState(state: Record<string, unknown>, commanded?: string): string {
   if (!state || typeof state !== "object") return "state unavailable";
   if (state.error) return `could not read back state: ${String(state.error)}`;
@@ -178,6 +197,10 @@ function splitMax(s: string, sep: string, maxsplit: number): string[] {
 
 type Waiter = { resolve: (line: string) => void; reject: (e: Error) => void };
 
+/** Sends one protocol line and resolves with the processor's reply line. The cloud server
+ *  reaches processors this way, over the connection each processor holds open to it. */
+export type LineLink = (line: string) => Promise<string>;
+
 export class CrestronConnection {
   readonly host: string;
   readonly port: number;
@@ -194,6 +217,16 @@ export class CrestronConnection {
   private lineBuf: string[] = [];
   private readonly connectLock = new Mutex();
   private readonly ioLock = new Mutex();
+  private link?: LineLink;
+
+  /** A connection that sends each line through `link` instead of a socket; `label` names the
+   *  processor in messages. */
+  static overLink(link: LineLink, label: string): CrestronConnection {
+    const c = new CrestronConnection(label, 0);
+    c.link = link;
+    c.connected = true;
+    return c;
+  }
 
   constructor(host: string, port = 50794, authCredential = "", authKey = "", useTls = false) {
     this.host = host;
@@ -405,6 +438,13 @@ export class CrestronConnection {
   // --- request/response --------------------------------------------------
 
   async sendCommand(command: string): Promise<string> {
+    if (this.link) {
+      try {
+        return await this.link(command);
+      } catch (e) {
+        throw new Error(`Communication error: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     await this.ensureConnected();
     return this.ioLock.run(async () => {
       try {
@@ -426,7 +466,7 @@ export class CrestronConnection {
    */
   async queryDevice(deviceId: string): Promise<Record<string, unknown>> {
     const response = await this.sendCommand(`STATE:${deviceId}`);
-    if (response.startsWith("DATA:")) return JSON.parse(response.slice(5)) as Record<string, unknown>;
+    if (response.startsWith("DATA:")) return addPercent(JSON.parse(response.slice(5)) as Record<string, unknown>, "value");
     if (response.startsWith("ERROR")) {
       const parts = splitMax(response, ":", 2);
       if (parts[1] === "1000") return this.queryDeviceFlat(deviceId); // older processor: no STATE
@@ -950,6 +990,6 @@ export class CrestronConnection {
       const c = category.trim().toLowerCase();
       devices = devices.filter((d) => String(d?.category ?? "").toLowerCase() === c);
     }
-    return devices;
+    return devices.map((d) => addPercent(d, "current_value"));
   }
 }
