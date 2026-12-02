@@ -131,9 +131,12 @@ function pct(v: unknown): number | undefined {
 
 /** Analog reads carry the level as a percentage too (65535 = 100%), so even small models
  *  report "60%" instead of a raw 39321. Devices declared as signed or dB still say so in
- *  their name or description, which wins. */
-function addPercent<T extends Record<string, unknown>>(d: T, valueKey: string, type?: unknown): T {
-  if (String(type ?? d.type ?? "").toLowerCase() !== "analog") return d;
+ *  their name or description, which wins. Only for levels: an analog with its own unit (a
+ *  temperature in tenths of a degree, say) gets no percentage. */
+function addPercent<T extends Record<string, unknown>>(d: T, valueKey: string, unit?: unknown): T {
+  if (String(d.type ?? "").toLowerCase() !== "analog") return d;
+  const u = String(d.unit ?? unit ?? "level").trim().toLowerCase();
+  if (u !== "" && u !== "level") return d;
   const p = pct(d[valueKey]);
   const out: Record<string, unknown> = { ...d };
   if (p !== undefined) out[valueKey === "value" ? "percent" : "current_percent"] = p;
@@ -211,6 +214,7 @@ export class CrestronConnection {
   processorId?: string;
   private connected = false;
   private presetRoomsCap?: boolean; // modules 1.16.0+: presets belong to a room
+  private readonly units = new Map<string, string>(); // device id -> unit, from the last device list
   private socket?: net.Socket;
   private buffer = "";
   private readers: Waiter[] = [];
@@ -265,6 +269,10 @@ export class CrestronConnection {
     const parts = splitMax(response, ":", 2);
     const code = parts[1];
     const msg = parts.length > 2 ? parts[2] : "Unknown error";
+    // A trial offered to a processor that already has a full licence is refused, and the
+    // processor stays licensed, so the "not licensed yet" guidance would be wrong here.
+    if (code === "1012" && /can't replace|cannot replace/i.test(msg))
+      return `${msg}. The processor keeps its full licence; nothing needs doing.`;
     if (code === "1011" || code === "1012") return this.licenseHelp(msg);
     return msg;
   }
@@ -466,7 +474,8 @@ export class CrestronConnection {
    */
   async queryDevice(deviceId: string): Promise<Record<string, unknown>> {
     const response = await this.sendCommand(`STATE:${deviceId}`);
-    if (response.startsWith("DATA:")) return addPercent(JSON.parse(response.slice(5)) as Record<string, unknown>, "value");
+    if (response.startsWith("DATA:"))
+      return addPercent(JSON.parse(response.slice(5)) as Record<string, unknown>, "value", this.units.get(deviceId));
     if (response.startsWith("ERROR")) {
       const parts = splitMax(response, ":", 2);
       if (parts[1] === "1000") return this.queryDeviceFlat(deviceId); // older processor: no STATE
@@ -990,6 +999,7 @@ export class CrestronConnection {
       const c = category.trim().toLowerCase();
       devices = devices.filter((d) => String(d?.category ?? "").toLowerCase() === c);
     }
+    for (const d of devices) if (d?.id && d?.unit !== undefined) this.units.set(String(d.id), String(d.unit));
     return devices.map((d) => addPercent(d, "current_value"));
   }
 }

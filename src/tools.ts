@@ -44,7 +44,7 @@ export function buildServer(crestron: CrestronConnection, initialRoom = ""): Mcp
   let currentRoom = initialRoom.trim();
 
   const server = new McpServer(
-    { name: "crestron-control", version: "1.23.0" },
+    { name: "crestron-control", version: "1.23.1" },
     { instructions: OPERATING_BRIEF },
   );
 
