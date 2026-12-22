@@ -5,7 +5,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { CrestronConnection } from "./connection.js";
+import type { CrestronConnection, DeviceListing } from "./connection.js";
 
 // The cloud server builds extra tools with the same zod as these.
 export { z };
@@ -38,13 +38,29 @@ Honesty: if the processor reports it is unlicensed or on a trial, mention it onc
 
 /** An MCP server with every RoomTalk tool, on this connection. initialRoom is the starting
  *  current room (CRESTRON_ROOM for the stdio client). */
+/** How many devices a system may hold for a missed room name to come back with every device. */
+const SMALL_SYSTEM = 100;
+
+/** A room name that matched nothing: name the rooms that exist and, on a small system, give
+ *  every device, so the next call can be the action rather than another look around. */
+function roomMiss(wanted: string, listing: DeviceListing) {
+  const small = listing.all.length <= SMALL_SYSTEM;
+  return {
+    note:
+      `No room called "${wanted}". The rooms are: ${listing.rooms.join(", ")}.` +
+      (small ? " Every device is listed here, so act from this list." : " List the room you mean."),
+    rooms: listing.rooms,
+    devices: small ? listing.all : [],
+  };
+}
+
 export function buildServer(crestron: CrestronConnection, initialRoom = ""): McpServer {
   // The current room: commands and lists that name no room apply here. Changed with
   // set_crestron_room, held per server, so each chat app session has its own.
   let currentRoom = initialRoom.trim();
 
   const server = new McpServer(
-    { name: "crestron-control", version: "1.23.1" },
+    { name: "crestron-control", version: "1.23.2" },
     { instructions: OPERATING_BRIEF },
   );
 
@@ -147,7 +163,8 @@ export function buildServer(crestron: CrestronConnection, initialRoom = ""): Mcp
       description:
         "List controllable devices, optionally filtered by room and/or category " +
         "(Lighting, AV, HVAC, Shades). With no room given, a current room (set_crestron_room) " +
-        'filters the list to that room; pass room "all" for every room.',
+        'filters the list to that room; pass room "all" for every room. A room that matches ' +
+        "nothing is answered with the rooms that exist (and every device, on a small system).",
       inputSchema: {
         room: z
           .string()
@@ -167,7 +184,10 @@ export function buildServer(crestron: CrestronConnection, initialRoom = ""): Mcp
             devices,
           });
         }
-        return ok(await crestron.listDevices(wantsAll ? undefined : room, category));
+        const want = wantsAll ? undefined : room?.trim() || undefined;
+        const listing = await crestron.listDevicesDetailed(want, category);
+        if (want && !listing.roomMatched && listing.rooms.length > 0) return ok(roomMiss(want, listing));
+        return ok(listing.devices);
       } catch (e) {
         return fail(e);
       }
@@ -489,7 +509,9 @@ export function buildServer(crestron: CrestronConnection, initialRoom = ""): Mcp
       try {
         const room = room_name?.trim() || currentRoom;
         if (!room) return ok({ success: false, error: "No room given and no current room set." });
-        const devices = (await crestron.listDevices(room)) as unknown[];
+        const listing = await crestron.listDevicesDetailed(room);
+        if (!listing.roomMatched && listing.rooms.length > 0) return ok({ success: false, error: `No room called "${room}".`, rooms: listing.rooms });
+        const devices = listing.devices as unknown[];
         // Saved presets for the room, when the modules support them (1.13.0+); older modules or an
         // unlicensed processor just leave them out.
         let presets: unknown[] | undefined;

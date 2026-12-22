@@ -133,6 +133,15 @@ function pct(v: unknown): number | undefined {
  *  report "60%" instead of a raw 39321. Devices declared as signed or dB still say so in
  *  their name or description, which wins. Only for levels: an analog with its own unit (a
  *  temperature in tenths of a degree, say) gets no percentage. */
+/** A room name reduced for matching: case, spaces, underscores and dashes ignored. */
+function roomKey(s: string): string {
+  return s.toLowerCase().replace(/[\s_-]+/g, "");
+}
+
+/** What listDevicesDetailed returns: the filtered devices, plus every device and every room
+ *  name in the full list, so a room that matched nothing can be answered from the same fetch. */
+export type DeviceListing = { devices: unknown; all: unknown[]; rooms: string[]; roomMatched: boolean };
+
 function addPercent<T extends Record<string, unknown>>(d: T, valueKey: string, unit?: unknown): T {
   if (String(d.type ?? "").toLowerCase() !== "analog") return d;
   const u = String(d.unit ?? unit ?? "level").trim().toLowerCase();
@@ -973,33 +982,49 @@ export class CrestronConnection {
   }
 
   async listDevices(room?: string, category?: string): Promise<unknown> {
-    // Always fetch the full list and filter client-side, case-insensitively, so
-    // room/category matching is robust regardless of the processor's filter
-    // quirks (its LIST_DEVICES:<room> matches the room NAME case-sensitively and
-    // not the room id, so an LLM passing the lowercase id gets nothing). Device
-    // counts are small, so fetching all and filtering here is cheap.
+    return (await this.listDevicesDetailed(room, category)).devices;
+  }
+
+  /** The device list filtered by room and/or category, together with what the whole list held
+   *  (every room name, every device), so a room name that matched nothing can be answered
+   *  without another trip to the processor. */
+  async listDevicesDetailed(room?: string, category?: string): Promise<DeviceListing> {
+    // Always fetch the full list and filter client-side, so room/category matching is robust
+    // regardless of the processor's filter quirks (its LIST_DEVICES:<room> matches the room
+    // NAME case-sensitively and not the room id, so an LLM passing the lowercase id gets
+    // nothing). Device counts are small, so fetching all and filtering here is cheap.
     const response = await this.sendCommand("LIST_DEVICES");
     if (!response.startsWith("DATA:")) {
       this.raiseIfError(response);
-      return [];
+      return { devices: [], all: [], rooms: [], roomMatched: !room };
     }
     const parsed: unknown = JSON.parse(response.slice(5));
-    if (!Array.isArray(parsed)) return parsed;
-    let devices = parsed as Array<Record<string, unknown>>;
+    if (!Array.isArray(parsed)) return { devices: parsed, all: [], rooms: [], roomMatched: !room };
+    const all = parsed as Array<Record<string, unknown>>;
+    for (const d of all) if (d?.id && d?.unit !== undefined) this.units.set(String(d.id), String(d.unit));
+    const rooms: string[] = [];
+    for (const d of all) {
+      const name = String(d?.room ?? d?.room_id ?? "");
+      if (name && !rooms.includes(name)) rooms.push(name);
+    }
+    let devices = all;
+    let roomMatched = true;
     if (room) {
-      const r = room.trim().toLowerCase();
-      // match the device's room name OR id (discovery exposes both)
-      devices = devices.filter((d) => {
-        const name = String(d?.room ?? "").toLowerCase();
-        const id = String(d?.room_id ?? "").toLowerCase();
-        return name === r || id === r;
-      });
+      // match the device's room name OR id (discovery exposes both), ignoring case, spaces,
+      // underscores and dashes, so "conference room a", "conf_rm_a" and "ConferenceRoomA" all find it
+      const r = roomKey(room);
+      devices = devices.filter((d) => roomKey(String(d?.room ?? "")) === r || roomKey(String(d?.room_id ?? "")) === r);
+      roomMatched = devices.length > 0;
     }
     if (category) {
       const c = category.trim().toLowerCase();
       devices = devices.filter((d) => String(d?.category ?? "").toLowerCase() === c);
     }
-    for (const d of devices) if (d?.id && d?.unit !== undefined) this.units.set(String(d.id), String(d.unit));
-    return devices.map((d) => addPercent(d, "current_value"));
+    return {
+      devices: devices.map((d) => addPercent(d, "current_value")),
+      all: all.map((d) => addPercent(d, "current_value")),
+      rooms,
+      roomMatched,
+    };
   }
 }
